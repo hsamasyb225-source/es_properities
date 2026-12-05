@@ -2,11 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import '../../../../core/app_theme.dart';
+import '../../../countries/domain/entities/country_entity.dart';
+import '../../../countries/presentation/cubit/countries_cubit.dart';
+import '../../../countries/presentation/cubit/countries_state.dart';
+import '../../../properties/presentation/screens/home_screen.dart';
 import '../cubit/auth_cubit.dart';
 import '../cubit/auth_state.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  final Widget? onAuthenticatedRedirect;
+
+  const LoginScreen({
+    super.key,
+    this.onAuthenticatedRedirect,
+  });
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -21,6 +30,13 @@ class _LoginScreenState extends State<LoginScreen> {
 
   bool _isSignUp = true;
   bool _obscurePassword = true;
+  String? _selectedPhoneCode;
+
+  @override
+  void initState() {
+    super.initState();
+    context.read<CountriesCubit>().fetchCountries();
+  }
 
   @override
   void dispose() {
@@ -31,20 +47,35 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
+  void _onModeChanged(bool newIsSignUp) {
+    setState(() => _isSignUp = newIsSignUp);
+    _formKey.currentState?.reset();
+  }
+
+  String _composeFullPhone() {
+    final rawPhone = _phoneController.text.trim();
+    if (rawPhone.isEmpty) return '';
+    if (rawPhone.startsWith('+')) return rawPhone;
+    final code = (_selectedPhoneCode ?? '').trim();
+    if (code.isEmpty) return rawPhone;
+    final normalizedCode = code.startsWith('+') ? code : '+$code';
+    return '$normalizedCode $rawPhone';
+  }
+
   void _submit() {
     if (!_formKey.currentState!.validate()) return;
 
     final cubit = context.read<AuthCubit>();
     if (_isSignUp) {
       cubit.signUp(
-        email: _emailController.text,
+        email: _emailController.text.trim(),
         password: _passwordController.text,
-        fullName: _nameController.text,
-        phone: _phoneController.text,
+        fullName: _nameController.text.trim(),
+        phone: _composeFullPhone(),
       );
     } else {
       cubit.signIn(
-        email: _emailController.text,
+        email: _emailController.text.trim(),
         password: _passwordController.text,
       );
     }
@@ -73,11 +104,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(content: Text('أهلاً بك، ${user.fullName}')),
                   );
-                  if (Navigator.canPop(context)) {
-                    Navigator.pop(context, true);
-                  }
-                },
-              );
+                  Navigator.of(context).pushAndRemoveUntil(
+                    MaterialPageRoute(builder: (_) => const HomeScreen()),
+                        (route) => false,
+                  );
+                },              );
             },
             builder: (context, state) {
               final isLoading = state.maybeWhen(
@@ -91,7 +122,6 @@ class _LoginScreenState extends State<LoginScreen> {
                   children: [
                     SizedBox(height: 12.h),
 
-                    // أيقونة التطبيق العلوية
                     Container(
                       width: 60.w,
                       height: 60.w,
@@ -107,7 +137,6 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     SizedBox(height: 14.h),
 
-                    // عنوان التطبيق والوصف
                     Text(
                       'ES Properties',
                       style: textTheme.headlineMedium,
@@ -120,7 +149,6 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     SizedBox(height: 24.h),
 
-                    // البطاقة الرئيسية للنموذج
                     Container(
                       padding: EdgeInsets.all(20.w),
                       decoration: BoxDecoration(
@@ -133,12 +161,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            // شريط التبديل بين (إنشاء حساب / تسجيل الدخول)
                             _AuthModeToggle(
                               isSignUp: _isSignUp,
-                              onChanged: isLoading
-                                  ? null
-                                  : (val) => setState(() => _isSignUp = val),
+                              onChanged: isLoading ? null : _onModeChanged,
                             ),
                             SizedBox(height: 20.h),
 
@@ -173,7 +198,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                 prefixIcon: Icon(Icons.mail_outline_rounded),
                               ),
                               validator: (value) {
-                                if (value == null || !value.contains('@')) {
+                                final v = value?.trim() ?? '';
+                                if (v.isEmpty || !v.contains('@') || !v.contains('.')) {
                                   return 'أدخل بريداً إلكترونياً صحيحاً';
                                 }
                                 return null;
@@ -183,16 +209,12 @@ class _LoginScreenState extends State<LoginScreen> {
 
                             if (_isSignUp) ...[
                               _FieldLabel('رقم الهاتف'),
-                              TextFormField(
+                              _PhoneWithCountryCodeField(
                                 controller: _phoneController,
-                                keyboardType: TextInputType.phone,
-                                textDirection: TextDirection.ltr,
-                                textAlign: TextAlign.right,
-                                textInputAction: TextInputAction.next,
-                                decoration: const InputDecoration(
-                                  hintText: '+971 50 123 4567',
-                                  prefixIcon: Icon(Icons.phone_outlined),
-                                ),
+                                selectedPhoneCode: _selectedPhoneCode,
+                                onPhoneCodeChanged: (code) {
+                                  setState(() => _selectedPhoneCode = code);
+                                },
                               ),
                               SizedBox(height: 14.h),
                             ],
@@ -203,6 +225,10 @@ class _LoginScreenState extends State<LoginScreen> {
                               obscureText: _obscurePassword,
                               textDirection: TextDirection.ltr,
                               textAlign: TextAlign.right,
+                              textInputAction: TextInputAction.done,
+                              onFieldSubmitted: (_) {
+                                if (!isLoading) _submit();
+                              },
                               decoration: InputDecoration(
                                 hintText: '••••••••',
                                 prefixIcon: const Icon(Icons.lock_outline_rounded),
@@ -252,6 +278,83 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _PhoneWithCountryCodeField extends StatelessWidget {
+  final TextEditingController controller;
+  final String? selectedPhoneCode;
+  final ValueChanged<String?> onPhoneCodeChanged;
+
+  const _PhoneWithCountryCodeField({
+    required this.controller,
+    required this.selectedPhoneCode,
+    required this.onPhoneCodeChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocBuilder<CountriesCubit, CountriesState>(
+      builder: (context, state) {
+        final countriesWithCode = state.maybeWhen(
+          loaded: (list) => list
+              .where((c) => c.phoneCode != null && c.phoneCode!.trim().isNotEmpty)
+              .toList(),
+          orElse: () => const <CountryEntity>[],
+        );
+
+        final activeCode = selectedPhoneCode ??
+            (countriesWithCode.isNotEmpty
+                ? countriesWithCode.first.phoneCode
+                : null);
+
+        return Row(
+          children: [
+            if (countriesWithCode.isNotEmpty) ...[
+              SizedBox(
+                width: 108.w,
+                child: DropdownButtonFormField<String>(
+                  value: activeCode,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    contentPadding: EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  items: countriesWithCode.map((c) {
+                    final raw = c.phoneCode!.trim();
+                    final label = raw.startsWith('+') ? raw : '+$raw';
+                    return DropdownMenuItem<String>(
+                      value: c.phoneCode,
+                      child: Text(
+                        '$label (${c.code})',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.sp),
+                      ),
+                    );
+                  }).toList(),
+                  onChanged: onPhoneCodeChanged,
+                ),
+              ),
+              SizedBox(width: 8.w),
+            ],
+            Expanded(
+              child: TextFormField(
+                controller: controller,
+                keyboardType: TextInputType.phone,
+                textDirection: TextDirection.ltr,
+                textAlign: TextAlign.right,
+                textInputAction: TextInputAction.next,
+                decoration: InputDecoration(
+                  hintText: countriesWithCode.isEmpty
+                      ? '+971 50 123 4567'
+                      : '50 123 4567',
+                  prefixIcon: const Icon(Icons.phone_outlined),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
